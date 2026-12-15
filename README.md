@@ -178,6 +178,10 @@ until she's done talking. If no brain is available she reads the message out pla
 
 Settings → "Voice volume" (0–150%), applied as you drag. It only changes her voice, not your system volume.
 
+## Headpats
+Rub the mouse back and forth over the top of her head (no button held; works in the window and in overlay mode). She leans into
+it, shuts her eyes and blushes; after a pat of 1.5 s or more she also says something, at most every 45 s.
+
 ## Log
 ☰ → Log: the last 600 exchanges with times, what she did (or why it failed), search, and a Copy button. Kept only on
 this PC (WebView storage). "Clear log" empties it; "Forget conversation" in Settings clears what she remembers, not the log.

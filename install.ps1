@@ -18,9 +18,18 @@ Write-Host "Installing to $dest"
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item (Join-Path $src "$name.exe") $exe -Force
 foreach ($f in "companion.json", "README.md", "logo.png") { Copy-Item (Join-Path $src $f) $dest -Force }
-Write-Host "Copying the local model and speech engines (about 2.2 GB, this takes a minute)..."
-robocopy (Join-Path $src "llm") (Join-Path $dest "llm") /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
-robocopy (Join-Path $src "stt") (Join-Path $dest "stt") /MIR /NFL /NDL /NJH /NJS /NP /XF "*.zip" | Out-Null
+# mirror an engine folder only if it's complete here; a partial one would delete the model that's already installed
+foreach ($e in @(@("llm", "*.gguf"), @("stt", "*.bin"))) {
+    $from = Join-Path $src $e[0]; $to = Join-Path $dest $e[0]
+    if (Get-ChildItem $from -Filter $e[1] -ErrorAction SilentlyContinue) {
+        Write-Host "Copying $($e[0]) (the big one, llm, is about 2.2 GB)..."
+        robocopy $from $to /MIR /NFL /NDL /NJH /NJS /NP /XF "*.zip" | Out-Null
+    } elseif (Get-ChildItem $to -Filter $e[1] -ErrorAction SilentlyContinue) {
+        Write-Host "Keeping the $($e[0]) files that are already installed."
+    } else {
+        Write-Warning "No $($e[1]) in $from : that offline feature won't work until it's added (see README)."
+    }
+}
 robocopy (Join-Path $src "tts") (Join-Path $dest "tts") /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 
 # the `yu` command (yu notify / yu run / yu status) for scripts and agents, on the user PATH

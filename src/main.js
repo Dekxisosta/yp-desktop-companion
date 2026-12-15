@@ -273,6 +273,7 @@ window.addEventListener("pointerup", () => { if (drag) saveView(); drag = null; 
 window.addEventListener("pointermove", (e) => {
   if (drag) { view.dx = drag.dx + e.clientX - drag.x; view.dy = drag.dy + e.clientY - drag.y; layoutModel(); }
   mouse.x = e.clientX; mouse.y = e.clientY; mouse.last = performance.now();
+  patMove(e);
 });
 const mouse = { x: innerWidth / 2, y: innerHeight / 3, last: 0 };
 // while they type in the chat box she watches the text cursor there (until 2.5 s after the last key)
@@ -292,6 +293,70 @@ function typingGaze(now) {
   const x = Math.min(r.right - 8, r.left + pad + caretCanvas.measureText(before).width - el.scrollLeft);
   return { x, y: r.top + r.height / 2 };
 }
+
+// ---------- headpats: rub the mouse back and forth over her head (no button held) ----------
+const pat = { on: false, level: 0, start: 0, last: 0, turns: [], dir: 0, counted: 0, from: 0, side: 0, heart: 0, box: null, boxAt: 0, talkedAt: -1e9 };
+/** Top of her head down to just above the eyes, in screen pixels. */
+function patZone(now) {
+  if (now - pat.boxAt < 250) return pat.box;
+  pat.boxAt = now;
+  pat.box = null;
+  const a = headAnchor(), eyes = boxOf(headSets?.eyes);
+  if (eyes) {
+    const span = Math.max(16, eyes.right - eyes.left), cy = (eyes.top + eyes.bottom) / 2;
+    pat.box = { x: a.x, half: span * 1.15, top: Math.min(a.top, cy - span) - span * 0.15, bottom: eyes.top - span * 0.04 };
+  } else {
+    const b = model.getBounds(), w = Math.min(b.width * 0.22, b.height * 0.12);
+    pat.box = { x: a.x, half: w, top: a.top - w * 0.2, bottom: a.top + w };
+  }
+  return pat.box;
+}
+function patMove(e) {
+  const now = performance.now();
+  if (!model || drag || overlayDragging || e.buttons || e.target !== canvas) return;
+  const z = patZone(now);
+  if (!z || Math.abs(e.clientX - z.x) > z.half || e.clientY < z.top || e.clientY > z.bottom) { pat.turns = []; pat.dir = pat.counted = 0; return; }
+  pat.side = clamp((e.clientX - z.x) / z.half, -1, 1);
+  // a stroke is a move of a fair distance one way, then back: crossing her head on the way somewhere doesn't count
+  const d = e.clientX - pat.from;
+  if (!pat.dir) { pat.dir = Math.sign(e.movementX) || 1; pat.from = e.clientX; return; }
+  // strokes must alternate, so a shaky move straight across is still only one
+  if (Math.sign(d) === pat.dir && Math.abs(d) > z.half * 0.16 && pat.counted !== pat.dir) { pat.counted = pat.dir; pat.turns.push(now); }
+  if (Math.sign(e.movementX) === -pat.dir) { pat.dir = -pat.dir; pat.from = e.clientX; }
+  pat.turns = pat.turns.filter((t) => now - t < 1500);
+  if (pat.turns.length >= 3) { // keeps going while the strokes do
+    if (!pat.on) { pat.on = true; pat.start = now; }
+    pat.last = now;
+    if (now - pat.heart > 420) { pat.heart = now; patHeart(e.clientX, Math.max(24, z.top)); }
+  }
+}
+function patHeart(x, y) {
+  const h = document.createElement("div");
+  h.className = "pat-heart";
+  h.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 20.5C5 15.5 2.5 12 2.5 8.2 2.5 5.3 4.7 3.5 7 3.5c2 0 3.8 1.1 5 3.2 1.2-2.1 3-3.2 5-3.2 2.3 0 4.5 1.8 4.5 4.7 0 3.8-2.5 7.3-9.5 12.3z"/></svg>`;
+  h.style.left = `${x + (Math.random() - 0.5) * 50}px`;
+  h.style.top = `${y}px`;
+  h.onanimationend = () => h.remove();
+  document.body.appendChild(h);
+}
+const PAT_LINES = ["Mm. You can keep going.", "Careful around the horns.", "That's nice, actually.", "Hey. My hair."];
+/** Once the hand is gone: she says something, at most every 45 s. Short pats just get the look on her face. */
+function patEnd(secs) {
+  const now = performance.now();
+  const today = new Date().toDateString();
+  const c = store.get("pats", null);
+  const n = c?.day === today ? c.n + 1 : 1;
+  store.set("pats", { day: today, n });
+  state.emotion = "shy"; state.emotionUntil = now + 3500;
+  if (secs < 1.5 || now - pat.talkedAt < 45_000 || speaking > 0 || sendBtn.disabled || input.value.trim() || settings.mode === "research") return;
+  pat.talkedAt = now;
+  send(`(They just patted your head for ${Math.round(secs)} seconds. Headpat number ${n} today.)`, "pat");
+}
+setInterval(() => {
+  if (!pat.on || performance.now() - pat.last < 900) return;
+  pat.on = false; pat.turns = []; pat.dir = 0;
+  patEnd((pat.last - pat.start) / 1000);
+}, 150);
 
 // ---------- animation ----------
 // Each frame we compute VTube-Studio-style tracking inputs (as if a face tracker were running) and
@@ -337,7 +402,15 @@ function hookAnimation() {
 
     // head: idle sway + gaze + gestures (degrees, like a face tracker)
     let ax = Math.sin(t * 0.6) * 3 + gx * 10, ay = Math.sin(t * 0.83) * 2 + gy * 8, az = Math.sin(t * 0.47) * 2.5 + state.cur.tilt;
-    const g = state.gesture;
+    // being patted: leans into the hand, head a little down, eyes happily shut
+    pat.level = lerp(pat.level, pat.on ? 1 : 0, 1 - Math.exp(-dt * (pat.on ? 7 : 3)));
+    const pl = pat.level;
+    if (pl > 0.01) {
+      ax = lerp(ax, pat.side * 7, pl);
+      ay = lerp(ay, -7 + Math.sin(t * 7) * 1.5, pl);
+      az = lerp(az, pat.side * 9, pl);
+    }
+    const g = pat.on ? null : state.gesture;
     if (g) {
       const gt = (now - g.start) / 1000;
       if (g.type === "nod" && gt < 1.0) ay += Math.sin(gt * Math.PI * 3) * 9 * (1 - gt);
@@ -355,7 +428,8 @@ function hookAnimation() {
     let lid = 1;
     if (b.t >= 0) { b.t += dt; lid = Math.abs(Math.cos(Math.min(1, b.t / 0.16) * Math.PI)); if (b.t > 0.16) { b.t = -1; b.next = t + 2 + Math.random() * 4; } }
     else if (t > b.next) b.t = 0;
-    const eyeOpen = clamp(0.78 * state.cur.eye * lid, 0, 1);
+    const eyeOpen = clamp(0.78 * state.cur.eye * lid, 0, 1) * (1 - pl);
+    const smile = lerp(state.cur.smile, 1, pl);
 
     const talk = Math.min(1, state.mouthOpen);
     const inputs = {
@@ -365,11 +439,11 @@ function hookAnimation() {
       EyeOpenLeft: eyeOpen,
       EyeOpenRight: g && g.type === "wink" && (now - g.start) < 600 ? eyeOpen * (1 - Math.sin(Math.min(1, (now - g.start) / 600) * Math.PI)) : eyeOpen,
       EyeLeftX: gx * 0.6, EyeLeftY: gy * 0.6, EyeRightX: gx * 0.6, EyeRightY: gy * 0.6,
-      MouthOpen: talk, MouthSmile: state.cur.smile, MouthX: 0,
+      MouthOpen: talk, MouthSmile: smile, MouthX: 0,
       Brows: state.cur.brows, BrowLeftY: state.cur.brows, BrowRightY: state.cur.brows,
       CheekPuff: 0, JawOpen: talk * 0.5, MouthFunnel: 0, MouthPucker: 0, MouthShrug: 0, MouthPressLipOpen: 0,
       VoiceVolume: talk, VoiceFrequency: talk * 0.5,
-      VoiceVolumePlusMouthOpen: talk, VoiceFrequencyPlusMouthSmile: state.cur.smile,
+      VoiceVolumePlusMouthOpen: talk, VoiceFrequencyPlusMouthSmile: smile,
       TongueOut: 0,
     };
     for (const m of mapping) {
@@ -385,10 +459,15 @@ function hookAnimation() {
     }
     if ("ParamBreath" in P && !mapping.some((m) => m.OutputLive2D === "ParamBreath")) setP("ParamBreath", (Math.sin(t * 2.2) + 1) / 2);
 
+    if (pl > 0.01) { // ^^ eyes and blush, on models that have them
+      for (const id of ["ParamEyeLSmile", "ParamEyeRSmile", "ParamCheek"]) if (id in P) setP(id, Math.max(core.getModel().parameters.values[P[id]], pl));
+    }
+
     // expressions: fade weights toward target, then write relative to each parameter's default
     const want = new Set(state.manual);
     for (const [name, until] of tokenExp) if (until > now) want.add(name); else tokenExp.delete(name);
     if (emo.exp) for (const name in expressions) if (emo.exp.test(name)) want.add(name);
+    if (pat.on) { const blush = Object.keys(expressions).find((n) => /^blush/i.test(n)); if (blush) want.add(blush); }
     const vals = {};
     for (const name in expressions) {
       const w = (state.expWeights[name] = lerp(state.expWeights[name], want.has(name) ? 1 : 0, 1 - Math.exp(-dt * 5)));
@@ -791,7 +870,8 @@ async function sendInner(userText, source) {
       messages: settings.mode === "research" ? history : history.map((m) =>
         m.role === "assistant" && /\n\s*={3,}\s*\n/.test(m.content) ? { role: m.role, content: parseReply(m.content, "research").text } : m),
     });
-    const raw = typeof res === "string" ? res : res.text;
+    const patLine = source === "pat" && res.via === "qwen"; // the small offline model doesn't get headpats: use a written line
+    const raw = patLine ? `[shy] ${PAT_LINES[Math.floor(Math.random() * PAT_LINES.length)]}` : typeof res === "string" ? res : res.text;
     if (automatic && res.skipped) { history.pop(); return; } // screen unchanged: nothing was sent
     if (automatic && res.vision === "seen") { countGlance(); vision.backoff = 0; renderVision(); }
     if (automatic && /rate/i.test(res.note || "")) {
@@ -814,7 +894,7 @@ async function sendInner(userText, source) {
     // the small offline model sometimes "opens" things nobody asked for: from it, only open an app the message named
     const offline = /qwen|local/i.test(res.via || "");
     const named = (a) => a && String(userText).toLowerCase().includes(a.toLowerCase().replace(/^(the|my)\s+/, "").split(/\s+/)[0]);
-    const entry = { t: Date.now(), source, you: looking && automatic ? "" : userText, her: "", details: "", did: [] };
+    const entry = { t: Date.now(), source, you: (looking && automatic) || source === "pat" ? "" : userText, her: "", details: "", did: [] };
     if (allowed) (async () => { for (let [k, a] of cmds) { // one after another: "play my playlist" before "repeat all"
       // she tends to add |shuffle to playlists unasked
       if (k === "play" && !/shuffl|random|mix|シャッフル|ランダム/i.test(String(userText))) a = a.replace(/\|\s*shuffled?\s*$/i, "");
@@ -841,6 +921,7 @@ async function sendInner(userText, source) {
   } catch (e) {
     history.pop();
     if (automatic) { if (looking) visionResult({ vision: "unavailable", note: String(e) }); return; }
+    if (source === "pat") { setEmotion("shy", 5000); await speak(PAT_LINES[Math.floor(Math.random() * PAT_LINES.length)]); return; }
     if (source === "notify" || source === "timer") { // no brain available: still tell them, plainly
       setEmotion("neutral", 6000);
       await speak(userText.replace(/^\((Notification from|Timer)\s*/i, "").replace(/\)\s*/, ": "));
@@ -877,7 +958,7 @@ function addLog(entry) {
   log = log.slice(-LOG_MAX);
   saveLog();
 }
-const LOG_TAGS = { mic: "voice", live: "live chat", look_manual: "look", look_idle: "screen glance", look_interval: "screen glance", notify: "notification", timer: "timer" };
+const LOG_TAGS = { mic: "voice", live: "live chat", look_manual: "look", look_idle: "screen glance", look_interval: "screen glance", notify: "notification", timer: "timer", pat: "headpat" };
 function renderLog(toEnd = false) {
   const list = document.getElementById("log-list");
   const q = document.getElementById("log-search").value.trim().toLowerCase();

@@ -1602,6 +1602,20 @@ mod router_tests {
 
     #[test]
     #[ignore]
+    fn headpats() {
+        for (secs, n, prov) in [(2, 1, "gemini"), (6, 2, "gemini"), (14, 9, "gemini"), (4, 1, "local")] {
+            let app = tauri::test::mock_app();
+            let r = tauri::async_runtime::block_on(chat(
+                app.handle().clone(), Some(prov.into()), String::new(),
+                vec![Msg { role: "user".into(), content: format!("(They just patted your head for {secs} seconds. Headpat number {n} today.)") }],
+                None, None, None, Some(0.8), Some(false), None, Some("chat".into()), None, None, Some("pat".into()), Some(true), None,
+            ));
+            println!("[{prov}] {secs}s, #{n}\n  -> {:?}", r.map(|v| v["text"].as_str().unwrap_or("").to_string()));
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn custom_name() {
         for name in ["Mika Hoshino", "Rin"] {
             for (q, prov) in [("what's your name?", "gemini"), ("hey, introduce yourself in one line", "gemini"), ("what's your name?", "local")] {
