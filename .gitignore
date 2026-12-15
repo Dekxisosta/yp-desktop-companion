@@ -1,0 +1,25 @@
+# dependencies and build output
+node_modules/
+dist/
+src-tauri/target/
+
+# built app (install.ps1 makes these from a build)
+*.exe
+
+# big local engines and models: downloaded/set up on each machine (see README)
+llm/
+stt/*.bin
+stt/*.zip
+stt/bin/
+
+# third-party Live2D files: licensed, not ours to redistribute
+public/model/
+public/live2dcubismcore.min.js
+
+# local state and secrets
+.claude/
+.env
+.env.*
+*.log
+notify.json
+spotify.json

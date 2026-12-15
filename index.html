@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YuPe Company</title>
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <!-- Live2D Cubism Core (official, from cubism.live2d.com) must load before pixi-live2d-display -->
+    <script src="/live2dcubismcore.min.js"></script>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="loading">Loading model…</div>
+
+    <div id="bubble" class="hidden"></div>
+    <div id="bubble-tail" class="hidden"></div>
+    <div id="voice-credit"></div>
+    <div id="via"></div>
+    <div id="mode-tag" class="hidden">RESEARCH MODE</div>
+    <div id="live-tag" class="hidden"><i></i><span>LIVE · LISTENING</span></div>
+    <section id="research" class="hidden">
+      <header><b id="research-q"></b><button id="research-close" class="ghost" title="Close">✕</button></header>
+      <div id="research-body"></div>
+      <div id="research-sources"></div>
+    </section>
+    <div id="voice-status" class="hidden"></div>
+    <div id="tip" role="tooltip" class="hidden"></div>
+
+    <div id="toolbar" class="collapsed">
+      <button id="btn-overlay" title="Overlay mode: float on the desktop">⧉</button>
+      <button id="btn-close" title="Close">✕</button>
+      <button id="btn-vision" title="Vision mode"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/></svg></button>
+      <button id="btn-interval" class="hidden" title="How often she looks (click to change)">5m</button>
+      <button id="btn-live" title="Live chat: talk hands-free, Yu listens all the time (Ctrl+Shift+L)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9.5" y="6" width="5" height="9" rx="2.5" fill="currentColor"/><path d="M5 8.5a8 8 0 0 0 0 4M19 8.5a8 8 0 0 1 0 4M2 6.5a12 12 0 0 0 0 8M22 6.5a12 12 0 0 1 0 8M12 15v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+      <button id="btn-mode" title="Switch to research mode">❝</button>
+      <button id="btn-expr" title="Expressions">✦</button>
+      <button id="btn-settings" title="Settings">⚙</button>
+    </div>
+
+    <form id="chat">
+      <button id="btn-menu" type="button" title="Menu: overlay, vision, live chat, mode, expressions, settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+      <input id="msg" autocomplete="off" placeholder="Say something to Yu…" />
+      <button id="look" type="button" title="Look: Yu sees your screen with your message (Ctrl+Alt+Y, works from any app)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/></svg></button>
+      <button id="mic" type="button" title="Talk: speak, it sends when you stop (Ctrl+M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+      <button id="send" type="submit">➤</button>
+    </form>
+
+    <div id="expr-panel" class="panel hidden">
+      <h3>Expressions <small>(click to toggle)</small></h3>
+      <div id="expr-list"></div>
+      <button id="expr-clear" class="wide">Clear all</button>
+      <p class="hint">Action tokens: Yu can trigger these herself by writing them in her replies, and you can type them in a
+        message too: <span id="token-list"></span></p>
+    </div>
+
+    <div id="settings" class="panel hidden">
+      <h3>Settings</h3>
+      <label>Her name
+        <input id="set-name" autocomplete="off" maxlength="40" placeholder="Yu Perennia" /></label>
+      <p class="hint">What she's called everywhere: how she introduces herself, what she answers to, and what the speech recognizer listens for. Leave empty for Yu Perennia.</p>
+      <label>Character
+        <select id="set-rig"></select>
+      </label>
+      <div class="row">
+        <button id="rig-prev" type="button" class="ghost" title="Previous model">◀</button>
+        <button id="rig-next" type="button" class="ghost" title="Next model">▶</button>
+        <button id="rig-refresh" type="button" class="ghost">Rescan models</button>
+      </div>
+      <p id="rig-count" class="hint"></p>
+      <p class="hint">Finds VTube Studio models from your Steam Workshop subscriptions and VTube Studio's model folder. Add other folders under "model_dirs" in companion.json.</p>
+      <label>Brain
+        <select id="set-provider">
+          <option value="auto">Router: Gemini, falls back to local Qwen when offline</option>
+          <option value="gemini">Gemini only</option>
+          <option value="local">Local Qwen only (offline)</option>
+          <option value="hf">Hosted on Hugging Face (needs credits)</option>
+        </select>
+      </label>
+      <div data-provider="auto gemini">
+        <label>Gemini API key
+          <input id="set-gkey" type="password" placeholder="blank = GEMINI_API_KEY from your Discord bot's .env" />
+        </label>
+        <label>Gemini model
+          <input id="set-gmodel" placeholder="blank = same as the bot (GEMINI_MODEL or gemini-3.5-flash-lite)" />
+        </label>
+        <p id="gemini-hint" class="hint"></p>
+      </div>
+      <div data-provider="hf">
+        <label>Hugging Face token
+          <input id="set-token" type="password" placeholder="hf_… (blank = use HF_TOKEN / huggingface-cli login)" />
+        </label>
+        <p id="token-hint" class="hint"></p>
+        <label>Hosted model (any chat model on HF Inference Providers)
+          <input id="set-model" list="models" />
+          <datalist id="models">
+            <option value="meta-llama/Llama-3.1-8B-Instruct"></option>
+            <option value="meta-llama/Llama-3.3-70B-Instruct"></option>
+            <option value="Qwen/Qwen2.5-7B-Instruct"></option>
+            <option value="google/gemma-3-27b-it"></option>
+          </datalist>
+        </label>
+      </div>
+      <p id="persona-hint" class="hint"></p>
+      <label>Extra instructions (optional, added to Yu's prompt)
+        <textarea id="set-persona" rows="3" placeholder="e.g. Call me Dekxi."></textarea>
+      </label>
+      <label>Voice
+        <select id="set-engine">
+          <option value="kokoro">Kokoro — Yu Perennia bot model (English)</option>
+          <option value="voicevox">VOICEVOX — runs hidden in background (Japanese)</option>
+          <option value="windows">Windows built‑in voice</option>
+          <option value="off">Off (text only)</option>
+        </select>
+      </label>
+      <label data-engine="kokoro">Kokoro voice <select id="set-kvoice"></select></label>
+      <label data-engine="windows">Windows voice <select id="set-voice"></select></label>
+      <div data-engine="voicevox">
+        <label>VOICEVOX engine URL <input id="set-vvurl" /></label>
+        <label>Character <select id="set-vvspeaker"></select></label>
+        <button id="vv-refresh" type="button" class="ghost">Reload characters</button>
+        <p id="vv-hint" class="hint"></p>
+      </div>
+      <label>Voice volume <span id="vol-val"></span> <input id="set-volume" type="range" min="0" max="1.5" step="0.05" /></label>
+      <label>Pitch (VOICEVOX / Windows) <input id="set-pitch" type="range" min="-1" max="1" step="0.05" /></label>
+      <label>Automatic glances per day (vision IDLE / EVERY)
+        <input id="set-visionmax" type="number" min="10" max="3000" step="10" /></label>
+      <p class="hint" id="vision-hint"></p>
+      <label>Speech recognizer
+        <select id="set-stt">
+          <option value="gemini">Gemini (accurate; local Whisper if offline)</option>
+          <option value="whisper">Local Whisper only (offline, private)</option>
+        </select></label>
+      <label>Mic language
+        <select id="set-miclang">
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+          <option value="auto">Auto-detect (slower)</option>
+        </select></label>
+      <label>Voice lines synthesized at once: <b id="vpar-val"></b>
+        <input id="set-vpar" type="range" min="1" max="5" step="1" /></label>
+      <p class="hint">1 is fastest on this PC: Kokoro and VOICEVOX already use every CPU core for one line, so running
+        lines side by side makes each one arrive later. Higher values can help on a machine with many cores or a GPU.</p>
+      <label>Overlay: hide the controls when I haven't touched it for
+        <select id="set-idle">
+          <option value="10">10 seconds</option><option value="20">20 seconds</option><option value="45">45 seconds</option>
+          <option value="90">1.5 minutes</option><option value="300">5 minutes</option><option value="0">Never</option>
+        </select></label>
+      <label class="row"><input id="set-thinking" type="checkbox" /> Show the thinking bubble while she thinks</label>
+      <label class="row"><input id="set-pc" type="checkbox" /> Let her do things on my PC when I ask</label>
+      <label>Spotify Client ID (so “play X” starts the song)
+        <input id="set-spotify-id" autocomplete="off" spellcheck="false" placeholder="32 letters/digits from developer.spotify.com" /></label>
+      <div class="row"><button type="button" id="spotify-connect">Connect Spotify</button><button type="button" id="spotify-logout">Disconnect</button></div>
+      <p class="hint" id="spotify-hint"></p>
+      <label class="row"><input id="set-discord" type="checkbox" /> Show on my Discord status</label>
+      <label class="row"><input id="set-discord-doing" type="checkbox" /> Include what I'm doing (she picks it up from chat)</label>
+      <label>Discord Application ID
+        <input id="set-discord-id" autocomplete="off" spellcheck="false" inputmode="numeric" placeholder="17–20 digits from discord.com/developers" /></label>
+      <p class="hint" id="discord-hint">Your profile shows “Playing &lt;your app's name&gt;”, a line like “Studying · with Yu” and a timer. Only that short label is shared, never what you type. Create an app at discord.com/developers/applications (name it what you want shown, e.g. YuPe Company), copy its Application ID here. Optional: under Rich Presence → Art Assets, upload logo.png from the install folder named “logo”.</p>
+      <p class="hint hidden" id="discord-status"></p>
+      <p class="hint" id="pc-hint">Open apps and websites, search, volume, music, timers, lock the screen (asks first). Only when you ask her yourself: never from her own glances or from notifications.</p>
+      <label>Bubble language (what Yu writes)
+        <select id="set-bubblelang">
+          <option value="auto">Match what I write</option>
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+        </select></label>
+      <label>Voice language (what Yu says)
+        <select id="set-voicelang">
+          <option value="same">Same as the bubble</option>
+          <option value="en">English</option>
+          <option value="ja">Japanese</option>
+        </select></label>
+      <p class="hint" id="lang-hint"></p>
+      <button id="voice-test" type="button" class="ghost wide">▶ Test voice</button>
+      <div class="row">
+        <button id="set-save" class="wide">Save</button>
+        <button id="set-reset-chat" class="wide ghost">Forget conversation</button>
+      </div>
+      <p class="hint">Scroll on the character to zoom, drag to move (saved per model). Bundled Miku model: “いますぐ輪廻” fan model — art Ruby_鸣哔うび, rigging 慈善小霓. Personal, non‑commercial use only; don’t redistribute.</p>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
