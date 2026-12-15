@@ -12,7 +12,12 @@ use sha2::{Digest, Sha256};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+#[path = "spotify_control.rs"]
+mod control;
+pub use control::control;
+
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing user-library-read user-library-modify \
+playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public";
 const API: &str = "https://api.spotify.com/v1";
 
 /// state, code verifier, client id, redirect uri of a sign-in in progress
@@ -40,6 +45,51 @@ pub fn connected() -> bool {
     load()["refresh_token"].as_str().is_some_and(|t| !t.is_empty())
 }
 
+/// Liked Songs needs the library permission; sign-ins from before it was added don't have it.
+fn can_read_library() -> bool {
+    has_scope("user-library-read")
+}
+fn has_scope(want: &str) -> bool {
+    load()["scope"].as_str().is_some_and(|s| s.split_whitespace().any(|x| x == want))
+}
+
+/// "liked songs", "my liked songs", "playlist:Liked Songs"... mean the user's own library, not a search.
+fn is_liked(q: &str) -> bool {
+    let n = norm(q.trim_start_matches("playlist:"));
+    let n = n.strip_prefix("my").unwrap_or(&n);
+    matches!(n, "liked" | "likes" | "likedsongs" | "likedsong" | "likedmusic" | "likedplaylist" | "likedsongsplaylist" | "savedsongs")
+}
+
+/// Up to 200 of the user's Liked Songs, shuffled (from random parts of the library when it's bigger).
+async fn liked_uris(shuffled: bool) -> Result<Vec<String>, String> {
+    if !can_read_library() {
+        return Err("Spotify hasn't given permission for Liked Songs yet: open Settings and press Connect Spotify once more".into());
+    }
+    let rnd = || u64::from_str_radix(&crate::notify::random_hex(7), 16).unwrap_or(0);
+    let (mut uris, mut pages, mut first) = (Vec::new(), vec![0u64], true);
+    while let Some(page) = pages.pop() {
+        let (code, res) = api(reqwest::Method::GET, &format!("/me/tracks?limit=50&offset={}", page * 50), None).await?;
+        if code != 200 {
+            return Err(api_error(code, &res));
+        }
+        uris.extend(res["items"].as_array().into_iter().flatten().filter_map(|i| i["track"]["uri"].as_str()).filter(|u| u.starts_with("spotify:track:")).map(String::from));
+        if first {
+            first = false;
+            let mut rest: Vec<u64> = (1..res["total"].as_u64().unwrap_or(0).div_ceil(50)).collect();
+            if shuffled {
+                rest.sort_by_cached_key(|_| rnd());
+            }
+            rest.truncate(3);
+            rest.reverse(); // popped from the end
+            pages = rest;
+        }
+    }
+    if shuffled {
+        uris.sort_by_cached_key(|_| rnd());
+    }
+    Ok(uris)
+}
+
 /// Run an async Spotify call to completion from any thread (sync Tauri commands run on the UI thread).
 fn run<T: Send + 'static>(f: impl std::future::Future<Output = Result<T, String>> + Send + 'static) -> Result<T, String> {
     std::thread::spawn(move || tauri::async_runtime::block_on(f)).join().map_err(|_| "Spotify thread crashed".to_string())?
@@ -48,7 +98,7 @@ fn run<T: Send + 'static>(f: impl std::future::Future<Output = Result<T, String>
 #[tauri::command]
 pub fn spotify_status() -> Value {
     let v = load();
-    json!({ "connected": connected(), "client_id": v["client_id"], "redirect_uri": redirect_uri() })
+    json!({ "connected": connected(), "all_permissions": SCOPES.split_whitespace().all(has_scope), "client_id": v["client_id"], "redirect_uri": redirect_uri() })
 }
 
 /// Start sign-in: opens Spotify's consent page in the browser.
@@ -109,6 +159,7 @@ pub fn finish_login(query: &str) -> Result<String, String> {
     save(&json!({
         "client_id": client_id,
         "refresh_token": v["refresh_token"],
+        "scope": v["scope"],
         "access_token": v["access_token"],
         "expires_at": now() + v["expires_in"].as_u64().unwrap_or(3600).saturating_sub(60),
     }));
@@ -170,11 +221,38 @@ fn norm(s: &str) -> String {
 
 /// Search, then start the best match on the Spotify app on this PC (opening Spotify first if needed).
 pub fn play(query: &str) -> Result<String, String> {
+    // "{play:playlist:gym|shuffle}" / "{play:liked|in order}"; without either, Spotify's shuffle stays as it is
+    let (query, shuffle) = match query.rsplit_once('|') {
+        Some((q, m)) => (q, match norm(m).as_str() { "shuffle" | "shuffled" => Some(true), "inorder" | "noshuffle" => Some(false), _ => None }),
+        None => (query, None),
+    };
     let query = query.trim().to_string();
     run(async move {
+        if is_liked(&query) {
+            let mixed = shuffle != Some(false);
+            let uris = liked_uris(mixed).await?;
+            if uris.is_empty() {
+                return Err("there's nothing in your Liked Songs".into());
+            }
+            let device = pick_device().await?;
+            if !mixed {
+                let _ = control::set_shuffle(false, &device).await;
+            }
+            let (code, res) = api(reqwest::Method::PUT, &format!("/me/player/play?device_id={device}"), Some(json!({ "uris": uris }))).await?;
+            if code >= 300 {
+                return Err(api_error(code, &res));
+            }
+            return Ok(format!("playing your Liked Songs, {} ({} queued)", if mixed { "shuffled" } else { "newest first" }, uris.len()));
+        }
         let q = query.trim_start_matches("artist:").trim_start_matches("playlist:").trim().to_string();
         let want_artist = query.starts_with("artist:");
         let want_playlist = query.starts_with("playlist:");
+        // their own playlists come before strangers' public ones with the same name
+        if want_playlist {
+            if let Some(p) = control::own_playlist(&q).await? {
+                return start(json!({ "context_uri": p["uri"] }), &format!("your playlist {}", p["name"].as_str().unwrap_or("")), shuffle).await;
+            }
+        }
         let (code, res) = api(reqwest::Method::GET, &format!("/search?type=track,artist,playlist&limit=5&q={}", urlencode(&q)), None).await?;
         if code != 200 {
             return Err(api_error(code, &res));
@@ -194,13 +272,28 @@ pub fn play(query: &str) -> Result<String, String> {
         } else {
             return Err(format!("Spotify found nothing for \"{q}\""));
         };
-        let device = pick_device().await?;
-        let (code, res) = api(reqwest::Method::PUT, &format!("/me/player/play?device_id={device}"), Some(body)).await?;
-        if code >= 300 {
-            return Err(api_error(code, &res));
-        }
-        Ok(format!("playing {what}"))
+        start(body, &what, shuffle).await
     })
+}
+
+async fn start(body: Value, what: &str, shuffle: Option<bool>) -> Result<String, String> {
+    let device = pick_device().await?;
+    // before starting, so a shuffled playlist opens on a random song; an idle player refuses, so then again after
+    let mut pending = shuffle;
+    if let Some(on) = shuffle {
+        if control::set_shuffle(on, &device).await.is_ok() {
+            pending = None;
+        }
+    }
+    let (code, res) = api(reqwest::Method::PUT, &format!("/me/player/play?device_id={device}"), Some(body)).await?;
+    if code >= 300 {
+        return Err(api_error(code, &res));
+    }
+    if let Some(on) = pending {
+        std::thread::sleep(Duration::from_millis(700));
+        control::set_shuffle(on, &device).await.map_err(|e| format!("started {what}, but couldn't change shuffle: {e}"))?;
+    }
+    Ok(format!("playing {what}{}", match shuffle { Some(true) => ", shuffled", Some(false) => ", in order", None => "" }))
 }
 
 /// A device to play on: the active one, else this PC's Spotify app (started if it isn't running).
@@ -230,6 +323,7 @@ fn api_error(code: u16, v: &Value) -> String {
     let msg = v["error"]["message"].as_str().unwrap_or("");
     match (code, reason) {
         (403, "PREMIUM_REQUIRED") => "Spotify only lets apps start songs on Premium accounts".into(),
+        (403, _) if msg.to_lowercase().contains("scope") => "Spotify needs one more permission: open Settings and press Connect Spotify again".into(),
         (403, _) if msg.to_lowercase().contains("user") => "this Spotify account isn't on the app's user list (Dashboard → your app → User Management)".into(),
         (401, _) => "Spotify sign-in expired, press Connect again".into(),
         (404, _) => "no active Spotify player; open Spotify and try again".into(),
@@ -247,6 +341,12 @@ fn urlencode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn liked_songs_phrases() {
+        for q in ["liked", "Liked Songs", "my liked songs", "playlist:Liked Songs", "playlist:My Liked Songs"] { assert!(super::is_liked(q), "{q}"); }
+        for q in ["Elekt", "playlist:Chill", "artist:Liked", "songs I liked by Mili", "I Like It"] { assert!(!super::is_liked(q), "{q}"); }
+    }
+
     #[test]
     fn pkce_challenge_matches_rfc_example() {
         // RFC 7636 appendix B

@@ -34,17 +34,27 @@
       <button id="btn-interval" class="hidden" title="How often she looks (click to change)">5m</button>
       <button id="btn-live" title="Live chat: talk hands-free, Yu listens all the time (Ctrl+Shift+L)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9.5" y="6" width="5" height="9" rx="2.5" fill="currentColor"/><path d="M5 8.5a8 8 0 0 0 0 4M19 8.5a8 8 0 0 1 0 4M2 6.5a12 12 0 0 0 0 8M22 6.5a12 12 0 0 1 0 8M12 15v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
       <button id="btn-mode" title="Switch to research mode">❝</button>
+      <button id="btn-log" title="Log: look back at what you and Yu said"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4v4.2h4.2M12 7.5V12l3.2 2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button id="btn-expr" title="Expressions">✦</button>
       <button id="btn-settings" title="Settings">⚙</button>
     </div>
 
     <form id="chat">
-      <button id="btn-menu" type="button" title="Menu: overlay, vision, live chat, mode, expressions, settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+      <button id="btn-menu" type="button" title="Menu: overlay, vision, live chat, mode, log, expressions, settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
       <input id="msg" autocomplete="off" placeholder="Say something to Yu…" />
       <button id="look" type="button" title="Look: Yu sees your screen with your message (Ctrl+Alt+Y, works from any app)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/><circle cx="12" cy="12" r="3.4" fill="currentColor"/></svg></button>
       <button id="mic" type="button" title="Talk: speak, it sends when you stop (Ctrl+M)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
       <button id="send" type="submit">➤</button>
     </form>
+
+    <div id="log-panel" class="panel hidden">
+      <div id="log-head">
+        <h3>Log</h3>
+        <button id="log-clear" class="ghost">Clear log</button>
+      </div>
+      <input id="log-search" type="search" autocomplete="off" aria-label="Search the log" placeholder="Search the log…" />
+      <div id="log-list"></div>
+    </div>
 
     <div id="expr-panel" class="panel hidden">
       <h3>Expressions <small>(click to toggle)</small></h3>

@@ -125,7 +125,7 @@ pub fn yu_log(line: String) {
 }
 
 /// Run one action. Returns a short description of what was done.
-#[tauri::command]
+#[tauri::command(async)] // off the main thread: Spotify can take seconds, and the window must not freeze
 pub fn run_action(kind: String, arg: Option<String>, confirmed: Option<bool>) -> Result<String, String> {
     let arg = arg.unwrap_or_default().trim().to_string();
     let r = run_action_inner(&kind, arg.clone(), confirmed);
@@ -186,6 +186,12 @@ fn run_action_inner(kind: &str, arg: String, confirmed: Option<bool>) -> Result<
             launch(&format!("spotify:search:{q}"))?;
             Ok(format!("searched Spotify for {arg}"))
         }
+        "spotify" => {
+            if !crate::spotify::connected() {
+                return Err("Spotify isn't connected (Settings → Connect Spotify)".into());
+            }
+            crate::spotify::control(&arg, confirmed == Some(true))
+        }
         #[cfg(windows)]
         "lock" => {
             if confirmed != Some(true) {
@@ -212,7 +218,10 @@ pub fn prompt() -> String {
     let status = crate::music::status_line();
     let status = if status.is_empty() { String::new() } else { format!("\nRight now: {status} (Only mention this if it's relevant.)") };
     let play = if crate::spotify::connected() {
-        "{play:song name and artist} starts that song on Spotify; {play:artist:NAME} plays an artist, {play:playlist:NAME} a playlist."
+        "{play:song name and artist} starts that song on Spotify; {play:artist:NAME} plays an artist, {play:playlist:NAME} a playlist, {play:liked} the user's own Liked Songs. {play:...} already starts playback, so don't add {music:play} to it. It leaves shuffle as it is; only if this message says shuffle (or in order), end it with |shuffle (or |in order), e.g. {play:playlist:Gym|shuffle}.\n\
+Spotify, about the song that's playing now: {spotify:like} saves it to their Liked Songs, {spotify:unlike} takes it out, {spotify:add|PLAYLIST} adds it to one of their playlists, {spotify:remove|PLAYLIST} removes it from one (they'll be asked to confirm), {spotify:seek|1:30} jumps there, {spotify:seek|+15} / {spotify:seek|-15} skips ahead or back, {spotify:restart} starts it over.\n\
+Spotify in general: {spotify:queue|song and artist} plays a song next, {spotify:shuffle|on} / {spotify:shuffle|off}, {spotify:repeat|song} / {spotify:repeat|all} / {spotify:repeat|off} (\"stop repeating\" or \"stop looping\" means this one, not how you talk), {spotify:create|NAME} makes a new private playlist.\n\
+To look something up on Spotify: {spotify:status} (is this song liked, is shuffle or repeat on), {spotify:upnext} (what's queued), {spotify:playlists} (their playlists). The answer reaches you right after your reply, so just say you're checking and don't guess it."
     } else {
         "{play:song or artist} opens Spotify's search on it (Spotify isn't connected, so you can't start the song yourself: tell them it's pulled up and to press play)."
     };

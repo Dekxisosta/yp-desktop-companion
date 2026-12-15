@@ -814,10 +814,14 @@ async function sendInner(userText, source) {
     // the small offline model sometimes "opens" things nobody asked for: from it, only open an app the message named
     const offline = /qwen|local/i.test(res.via || "");
     const named = (a) => a && String(userText).toLowerCase().includes(a.toLowerCase().replace(/^(the|my)\s+/, "").split(/\s+/)[0]);
-    if (allowed) for (const [k, a] of cmds) {
+    const entry = { t: Date.now(), source, you: looking && automatic ? "" : userText, her: "", details: "", did: [] };
+    if (allowed) (async () => { for (let [k, a] of cmds) { // one after another: "play my playlist" before "repeat all"
+      // she tends to add |shuffle to playlists unasked
+      if (k === "play" && !/shuffl|random|mix|シャッフル|ランダム/i.test(String(userText))) a = a.replace(/\|\s*shuffled?\s*$/i, "");
       if (offline && k === "open" && !named(a)) { invoke("yu_log", { line: `skipped offline open:${a} (not in "${String(userText).slice(0, 80)}")` }).catch(() => {}); continue; }
-      runPc(k, a);
-    }
+      if (offline && k === "spotify" && /^\s*(like|unlike|add|remove|create)/i.test(a) && !/\b(like|unlike|love|save|add|put|remove|take|delete|create|make|new)\b/i.test(String(userText))) continue;
+      await runPc(k, a, entry);
+    } })();
     // keep history clean: in conversation mode store just the reply (no leaked notes)
     history.push({ role: "assistant", content: settings.mode === "research" ? raw : `[${emotion}] ${said}` });
     store.set("history", history);
@@ -830,6 +834,7 @@ async function sendInner(userText, source) {
       bubble.classList.add("hidden");
       return;
     }
+    addLog(Object.assign(entry, { her: stripTokens(text), details: stripTokens(details || "").slice(0, 6000) }));
     if (settings.mode === "research" || details) showResearch(userText, stripTokens(details || text), res.sources || []);
     setEmotion(emotion, Math.max(6000, text.length * 90));
     await speak(text);
@@ -841,6 +846,7 @@ async function sendInner(userText, source) {
       await speak(userText.replace(/^\((Notification from|Timer)\s*/i, "").replace(/\)\s*/, ": "));
       return;
     }
+    addLog({ t: Date.now(), source, you: userText, her: "", details: "", did: [`No reply: ${String(e).slice(0, 300)}`] });
     setEmotion("nervous", 5000);
     bubble.className = "error";
     document.body.classList.add("bubble-on");
@@ -849,8 +855,73 @@ async function sendInner(userText, source) {
   }
 }
 
+// ---------- log (☰ → Log): what was said, when, and what she did ----------
+const LOG_MAX = 600;
+let log = store.get("log", null);
+if (!log) { // first run: carry over the chat so far (it has no times)
+  log = [];
+  for (const m of history) {
+    const text = String(m.content || "");
+    if (m.role === "user") log.push({ t: 0, source: "", you: text, her: "", details: "", did: [] });
+    else if (log.length) log[log.length - 1].her = stripTokens(text.replace(/^\s*\[[a-z]+\]\s*/i, "").replace(/\{[^{}\n]*\}/g, " "));
+  }
+  log = log.filter((e) => e.her && !/^\{?\s*ignore/i.test(e.her));
+  saveLog();
+}
+function saveLog() {
+  try { store.set("log", log); } catch { log = log.slice(-200); try { store.set("log", log); } catch {} } // storage full
+  if (!document.getElementById("log-panel").classList.contains("hidden")) renderLog();
+}
+function addLog(entry) {
+  log.push(entry);
+  log = log.slice(-LOG_MAX);
+  saveLog();
+}
+const LOG_TAGS = { mic: "voice", live: "live chat", look_manual: "look", look_idle: "screen glance", look_interval: "screen glance", notify: "notification", timer: "timer" };
+function renderLog(toEnd = false) {
+  const list = document.getElementById("log-list");
+  const q = document.getElementById("log-search").value.trim().toLowerCase();
+  const atEnd = toEnd || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const el = (tag, cls, text) => { const n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; };
+  const shown = q ? log.filter((e) => [e.you, e.her, e.details, ...e.did].join("\n").toLowerCase().includes(q)) : log;
+  const out = [];
+  let day = null;
+  for (const e of shown) {
+    const d = e.t ? new Date(e.t).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "Earlier";
+    if (d !== day) { out.push(el("div", "log-day", d)); day = d; }
+    const row = el("article", "log-row");
+    const meta = [e.t && new Date(e.t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), LOG_TAGS[e.source]].filter(Boolean).join(" · ");
+    if (meta) row.append(el("div", "log-meta", meta));
+    if (e.you) row.append(el("p", "log-you", e.you));
+    if (e.her) {
+      const her = el("p", "log-her", e.her);
+      const copy = el("button", "log-copy", "Copy");
+      copy.onclick = async () => {
+        try { await navigator.clipboard.writeText([e.her, e.details].filter(Boolean).join("\n\n")); copy.textContent = "Copied"; } catch { copy.textContent = "Couldn't copy"; }
+        setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+      };
+      row.append(her, copy);
+    }
+    if (e.details) {
+      const more = el("details", "log-details");
+      more.append(el("summary", "", "Full answer"), el("p", "", e.details));
+      row.append(more);
+    }
+    for (const d of e.did) row.append(el("div", "log-did", d));
+    out.push(row);
+  }
+  if (!out.length) out.push(el("p", "hint", q ? "Nothing in the log matches that." : "Nothing here yet. Say something to her and it shows up here."));
+  list.replaceChildren(...out);
+  if (atEnd) list.scrollTop = list.scrollHeight;
+}
+document.getElementById("log-search").oninput = () => renderLog(true);
+document.getElementById("log-clear").onclick = async () => {
+  if (!log.length || !(await confirmCard("Clear the whole log? This can't be undone.", "Clear"))) return;
+  log = []; saveLog();
+};
+
 // ---------- PC actions (allowlisted in Rust: src-tauri/src/actions.rs) ----------
-const PC_RE = /\{\s*(open|web|search|volume|musicvolume|music|media|play|timer|lock)\s*(?::\s*([^{}\n]{0,300}?))?\s*\}/gi;
+const PC_RE = /\{\s*(open|web|search|volume|musicvolume|music|media|play|spotify|timer|lock)\s*(?::\s*([^{}\n]{0,300}?))?\s*\}/gi;
 const PC_SOURCES = ["typed", "mic", "live", "look_manual"];
 
 // ---------- Discord status (src-tauri/src/discord.rs) ----------
@@ -906,14 +977,28 @@ function renderDiscordHint() {
 // Discord restarts or opens later: try again now and then while it's on
 setInterval(() => { if (settings.discordOn) pushPresence(true); }, 5 * 60_000);
 function pcStatus(msg, ms = 4000) { setVoiceStatus(msg); setTimeout(() => setVoiceStatus(""), ms); }
-async function runPc(kind, arg) {
-  if (kind === "timer") return setTimer(arg);
+const showPcStatus = pcStatus;
+async function runPc(kind, arg, entry) {
+  const pcStatus = (text, ms) => { showPcStatus(text, ms); if (entry) { entry.did.push(text); saveLog(); } }; // also in the log
+  if (kind === "timer") return setTimer(arg, pcStatus);
   if (kind === "lock") {
     if (!(await confirmCard("Lock the screen now?", "Lock"))) return pcStatus("Didn't lock.");
     try { await invoke("run_action", { kind, arg, confirmed: true }); } catch (e) { pcStatus(`Couldn't lock: ${e}`); }
     return;
   }
-  try { pcStatus(`Done: ${await invoke("run_action", { kind, arg })}`); }
+  try {
+    let r = await invoke("run_action", { kind, arg });
+    if (kind === "spotify" && r.startsWith("?")) { // needs a yes first (removing from a playlist)
+      if (!(await confirmCard(r.slice(1), "Remove"))) return pcStatus("Didn't remove it.");
+      r = await invoke("run_action", { kind, arg, confirmed: true });
+    }
+    if (kind === "spotify" && r.startsWith("=")) { // something they asked about: she tells them
+      pcStatus(r.slice(1), 8000);
+      notes.push({ text: `(Notification from Spotify, status: the answer to what they just asked) ${r.slice(1)}`, source: "notify" });
+      return;
+    }
+    pcStatus(`Done: ${r}`);
+  }
   catch (e) {
     pcStatus(`Couldn't: ${e}`, 8000);
     invoke("yu_log", { line: `runPc ${kind}:${arg} failed: ${e}` }).catch(() => {});
@@ -938,7 +1023,7 @@ function confirmCard(text, yes) {
   });
 }
 // timers: {timer:5m|tea}. Kept in memory only (they end if the app closes).
-function setTimer(arg) {
+function setTimer(arg, pcStatus = showPcStatus) {
   const [dur, ...rest] = arg.split("|");
   const m = dur.trim().match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)?$/i);
   if (!m) return pcStatus(`Couldn't read the timer "${arg}"`);
@@ -958,7 +1043,7 @@ async function renderSpotify() {
     const st = await invoke("spotify_status");
     if (st.client_id && !document.getElementById("set-spotify-id").value) document.getElementById("set-spotify-id").value = st.client_id;
     hint.textContent = st.connected
-      ? "Connected: “play X” starts it on Spotify (Premium needed)."
+      ? "Connected: “play X” starts it on Spotify (Premium needed)." + (st.all_permissions ? " Likes and playlists: allowed." : " Likes and playlists: not allowed yet. Press Connect Spotify once more and click Agree.")
       : `Not connected: “play X” only opens Spotify's search. To connect: create an app at developer.spotify.com (Redirect URI ${st.redirect_uri}, Web API), paste its Client ID here, press Connect.`;
   } catch (e) { hint.textContent = String(e); }
 }
@@ -1362,8 +1447,14 @@ addEventListener("pointerdown", (e) => {
   if (!toolbarEl.classList.contains("collapsed") && !e.target.closest("#toolbar, #btn-menu, .panel")) setMenu(false);
 });
 addEventListener("keydown", (e) => { if (e.key === "Escape") setMenu(false); });
-document.getElementById("btn-settings").onclick = () => { document.getElementById("expr-panel").classList.add("hidden"); toggle(document.getElementById("settings")); };
-document.getElementById("btn-expr").onclick = () => { document.getElementById("settings").classList.add("hidden"); toggle(document.getElementById("expr-panel")); };
+const PANELS = ["settings", "expr-panel", "log-panel"];
+function togglePanel(id) {
+  for (const p of PANELS) if (p !== id) document.getElementById(p).classList.add("hidden");
+  toggle(document.getElementById(id));
+}
+document.getElementById("btn-settings").onclick = () => togglePanel("settings");
+document.getElementById("btn-expr").onclick = () => togglePanel("expr-panel");
+document.getElementById("btn-log").onclick = () => { togglePanel("log-panel"); renderLog(true); };
 
 function buildExpressionPanel() {
   const list = document.getElementById("expr-list");
@@ -1710,7 +1801,7 @@ async function hitTick() {
   if (ignore !== ignoring) { ignoring = ignore; appWin.setIgnoreCursorEvents(ignore).catch(() => {}); }
 }
 
-const panelsOpen = () => ["settings", "expr-panel"].some((id) => !document.getElementById(id).classList.contains("hidden"));
+const panelsOpen = () => PANELS.some((id) => !document.getElementById(id).classList.contains("hidden"));
 // overlay: after a while with no mouse movement or keys, hide the controls even if the chat box has focus,
 // a panel is open or the cursor rests on a button. Nothing is closed; it all comes back on the next move.
 let lastActive = performance.now(), lastCursor = null, idleTimer = 0;

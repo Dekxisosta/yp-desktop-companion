@@ -1562,6 +1562,23 @@ mod router_tests {
 
     #[test]
     #[ignore]
+    fn spotify_tokens() {
+        println!("connected: {}", spotify::connected());
+        for q in [
+            "stop looping", "play my chill playlist", "play my focus playlist on repeat", "play my liked songs in order",
+            "like this song", "take this out of my liked songs", "did i already like this one?", "play my liked songs",
+            "play my gym playlist on shuffle", "queue sky high by elektronomia", "what's coming up next?", "turn shuffle off",
+            "put this song on repeat", "repeat the whole playlist", "stop repeating", "skip to 1:30", "go back 15 seconds", "start this song over",
+            "add this to my gym playlist", "remove this from my gym playlist", "make a new playlist called Late Night",
+            "what playlists do i have?", "play my late night playlist and repeat it", "i really like this song, it's so good", "do you like shuffle dancing?",
+        ] {
+            let r = ask_input("gemini", q, "chat", None, Some("typed".into()));
+            println!("[typed] {q}\n  -> {:?}", r.map(|v| v["text"].as_str().unwrap_or("").to_string()));
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn doing_tokens() {
         let extra = "Their Discord status shows what they're up to. When they say what they're doing right now or are about to do (studying, playing a game, coding, cooking, working out, watching something), add {doing:Label} once: a short label in title case, at most 4 words, no names, places or other personal details, e.g. {doing:Studying}, {doing:Playing Elden Ring}, {doing:Coding}. When they say they stopped or are done, add {doing:clear}. Don't add it otherwise, and never mention the status.";
         for (q, prov) in [

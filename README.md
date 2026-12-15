@@ -136,8 +136,12 @@ Ask her ("open Task Manager", "turn it down", "set a timer for 10 minutes for my
 `{open:NAME}` `{web:https://…}` `{search:words}` `{timer:5m|label}` `{lock}`, plus music and volume:
 
 - `{music:play|pause|next|previous}`: controls whatever Windows shows as playing (Spotify, browsers, most players).
-- `{play:song or artist}`: opens Spotify's search on it. Starting a specific song needs Spotify's web API, so she
-  pulls it up and you press play.
+- `{play:song or artist}`, `{play:artist:NAME}`, `{play:playlist:NAME}`, `{play:liked}` (your Liked Songs, up to 200, shuffled):
+  starts it on Spotify once connected in Settings (Premium needed). Not connected: opens Spotify's search.
+  `|shuffle` or `|in order` at the end sets shuffle. Your own playlists are tried before public ones.
+- `{spotify:…}` (`src-tauri/src/spotify_control.rs`): `like`, `unlike`, `add|PLAYLIST`, `remove|PLAYLIST` (asks first),
+  `create|NAME` (private), `queue|SONG`, `shuffle|on/off`, `repeat|song/all/off`, `seek|1:30` or `+15`/`-15`, `restart`,
+  and questions she answers: `status`, `upnext`, `playlists`.
 - `{volume:40}` sets the PC volume exactly (`up`/`down` = 10%, `mute`, `unmute`); `{musicvolume:30}` changes only
   the music app in the Windows mixer, so her voice stays the same.
 - She knows what's playing and the current volumes (`src-tauri/src/music.rs`), so "what song is this?" works.
@@ -173,6 +177,10 @@ until she's done talking. If no brain is available she reads the message out pla
 ## Voice volume
 
 Settings → "Voice volume" (0–150%), applied as you drag. It only changes her voice, not your system volume.
+
+## Log
+☰ → Log: the last 600 exchanges with times, what she did (or why it failed), search, and a Copy button. Kept only on
+this PC (WebView storage). "Clear log" empties it; "Forget conversation" in Settings clears what she remembers, not the log.
 
 ## From a fresh clone
 
